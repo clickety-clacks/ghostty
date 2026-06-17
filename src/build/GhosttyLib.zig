@@ -39,23 +39,30 @@ pub fn initStatic(
     lib.bundle_compiler_rt = true;
     lib.bundle_ubsan_rt = true;
 
-    var lib_list = try deps.add(lib);
+    const lib_list = try deps.add(lib);
     if (!deps.config.target.result.os.tag.isDarwin()) return .{
         .step = &lib.step,
         .output = lib.getEmittedBin(),
         .dsym = null,
     };
 
-    try lib_list.insert(b.allocator, 0, lib.getEmittedBin());
-    const libtool = MergeStaticLibStep.create(b, .{
-        .name = "ghostty",
-        .out_name = "libghostty-fat.a",
-        .sources = lib_list.items,
-    });
-    libtool.step.dependOn(&lib.step);
     const wf = b.addWriteFiles();
-    const output = wf.addCopyFile(libtool.output, "libghostty-fat.a");
-    wf.step.dependOn(libtool.step);
+    const output = output: {
+        if (deps.config.target.result.os.tag != .visionos) {
+            break :output wf.addCopyFile(lib.getEmittedBin(), "libghostty-fat.a");
+        }
+
+        var merged_libs = try lib_list.clone(b.allocator);
+        try merged_libs.insert(b.allocator, 0, lib.getEmittedBin());
+        const libtool = MergeStaticLibStep.create(b, .{
+            .name = "ghostty",
+            .out_name = "libghostty-fat.a",
+            .sources = merged_libs.items,
+        });
+        libtool.step.dependOn(&lib.step);
+        wf.step.dependOn(libtool.step);
+        break :output wf.addCopyFile(libtool.output, "libghostty-fat.a");
+    };
     return .{
         .step = &wf.step,
         .output = output,
