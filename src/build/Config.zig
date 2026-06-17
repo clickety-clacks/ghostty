@@ -198,7 +198,7 @@ pub fn init(b: *std.Build, appVersion: []const u8) !Config {
         "i18n",
         "Enables gettext-based internationalization. Enabled by default only for macOS, and other Unix-like systems like Linux and FreeBSD when using glibc.",
     ) orelse switch (target.result.os.tag) {
-        .macos, .ios => true,
+        .macos, .ios, .visionos => true,
         .linux, .freebsd => target.result.isGnuLibC(),
         else => false,
     };
@@ -402,7 +402,10 @@ pub fn init(b: *std.Build, appVersion: []const u8) !Config {
         bool,
         "emit-macos-app",
         "Build and install the macOS app bundle.",
-    ) orelse config.emit_xcframework;
+    ) orelse config.emit_xcframework and switch (config.xcframework_target) {
+        .native, .universal => true,
+        .visionos => false,
+    };
 
     //---------------------------------------------------------------
     // System Packages
@@ -571,6 +574,12 @@ pub fn osVersionMin(tag: std.Target.Os.Tag) ?std.Target.Query.OsVersion {
         // iOS 17 picked arbitrarily
         .ios => .{ .semver = .{
             .major = 17,
+            .minor = 0,
+            .patch = 0,
+        } },
+
+        .visionos => .{ .semver = .{
+            .major = 2,
             .minor = 0,
             .patch = 0,
         } },

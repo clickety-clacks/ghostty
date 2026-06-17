@@ -93,6 +93,7 @@ fn initTarget(
     const config = try b.allocator.create(Config);
     config.* = self.config.*;
     config.target = target;
+    if (target.result.os.tag == .visionos) config.sentry = false;
     self.config = config;
 
     // Setup our shared build options

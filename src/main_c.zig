@@ -30,6 +30,11 @@ comptime {
 /// Global options so we can log. This is identical to main.
 pub const std_options = main.std_options;
 
+pub const os = struct {
+    pub const PATH_MAX = 1024;
+    pub const NAME_MAX = 255;
+};
+
 comptime {
     // These structs need to be referenced so the `export` functions
     // are truly exported by the C API lib.
