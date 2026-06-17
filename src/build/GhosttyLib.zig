@@ -4,6 +4,7 @@ const std = @import("std");
 const RunStep = std.Build.Step.Run;
 const Config = @import("Config.zig");
 const SharedDeps = @import("SharedDeps.zig");
+const MergeStaticLibStep = @import("MergeStaticLibStep.zig");
 const LipoStep = @import("LipoStep.zig");
 
 /// The step that generates the file.
@@ -36,17 +37,25 @@ pub fn initStatic(
     // These must be bundled since we're compiling into a static lib.
     // Otherwise, you get undefined symbol errors.
     lib.bundle_compiler_rt = true;
-    lib.bundle_ubsan_rt = deps.config.target.result.os.tag != .visionos;
+    lib.bundle_ubsan_rt = true;
 
-    _ = try deps.add(lib);
+    var lib_list = try deps.add(lib);
     if (!deps.config.target.result.os.tag.isDarwin()) return .{
         .step = &lib.step,
         .output = lib.getEmittedBin(),
         .dsym = null,
     };
 
+    try lib_list.insert(b.allocator, 0, lib.getEmittedBin());
+    const libtool = MergeStaticLibStep.create(b, .{
+        .name = "ghostty",
+        .out_name = "libghostty-fat.a",
+        .sources = lib_list.items,
+    });
+    libtool.step.dependOn(&lib.step);
     const wf = b.addWriteFiles();
-    const output = wf.addCopyFile(lib.getEmittedBin(), "libghostty-fat.a");
+    const output = wf.addCopyFile(libtool.output, "libghostty-fat.a");
+    wf.step.dependOn(libtool.step);
     return .{
         .step = &wf.step,
         .output = output,
