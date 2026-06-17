@@ -4,7 +4,6 @@ const std = @import("std");
 const RunStep = std.Build.Step.Run;
 const Config = @import("Config.zig");
 const SharedDeps = @import("SharedDeps.zig");
-const LibtoolStep = @import("LibtoolStep.zig");
 const LipoStep = @import("LipoStep.zig");
 
 /// The step that generates the file.
@@ -39,30 +38,18 @@ pub fn initStatic(
     lib.bundle_compiler_rt = true;
     lib.bundle_ubsan_rt = deps.config.target.result.os.tag != .visionos;
 
-    // Add our dependencies. Get the list of all static deps so we can
-    // build a combined archive if necessary.
-    var lib_list = try deps.add(lib);
-    try lib_list.append(b.allocator, lib.getEmittedBin());
-
+    _ = try deps.add(lib);
     if (!deps.config.target.result.os.tag.isDarwin()) return .{
         .step = &lib.step,
         .output = lib.getEmittedBin(),
         .dsym = null,
     };
 
-    // Create a static lib that contains all our dependencies.
-    const libtool = LibtoolStep.create(b, .{
-        .name = "ghostty",
-        .out_name = "libghostty-fat.a",
-        .sources = lib_list.items,
-    });
-    libtool.step.dependOn(&lib.step);
-
+    const wf = b.addWriteFiles();
+    const output = wf.addCopyFile(lib.getEmittedBin(), "libghostty-fat.a");
     return .{
-        .step = libtool.step,
-        .output = libtool.output,
-
-        // Static libraries cannot have dSYMs because they aren't linked.
+        .step = &wf.step,
+        .output = output,
         .dsym = null,
     };
 }

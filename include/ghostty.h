@@ -903,6 +903,15 @@ typedef struct {
   ghostty_runtime_close_surface_cb close_surface_cb;
 } ghostty_runtime_config_s;
 
+typedef void (*ghostty_host_input_cb)(void*, const uint8_t*, size_t);
+typedef void (*ghostty_host_resize_cb)(void*, ghostty_surface_size_s);
+
+typedef struct {
+  void* userdata;
+  ghostty_host_input_cb input;
+  ghostty_host_resize_cb resize;
+} ghostty_host_callbacks_s;
+
 // apprt.ipc.Target.Key
 typedef enum {
   GHOSTTY_IPC_TARGET_CLASS,
@@ -998,6 +1007,9 @@ void ghostty_surface_commands(ghostty_surface_t, ghostty_command_s**, size_t*);
 bool ghostty_surface_key(ghostty_surface_t, ghostty_input_key_s);
 bool ghostty_surface_key_is_binding(ghostty_surface_t, ghostty_input_key_s);
 void ghostty_surface_text(ghostty_surface_t, const char*, uintptr_t);
+void ghostty_surface_host_set_callbacks(ghostty_surface_t,
+                                        const ghostty_host_callbacks_s*);
+bool ghostty_surface_host_write_pty(ghostty_surface_t, const uint8_t*, size_t);
 void ghostty_surface_preedit(ghostty_surface_t, const char*, uintptr_t);
 bool ghostty_surface_mouse_captured(ghostty_surface_t);
 bool ghostty_surface_mouse_button(ghostty_surface_t,

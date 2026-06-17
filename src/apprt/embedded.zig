@@ -45,34 +45,34 @@ pub const App = struct {
 
         /// Callback called to wakeup the event loop. This should trigger
         /// a full tick of the app loop.
-        wakeup: *const fn (AppUD) callconv(.c) void,
+        wakeup: ?*const fn (AppUD) callconv(.c) void = null,
 
         /// Callback called to handle an action.
-        action: *const fn (*App, apprt.Target.C, apprt.Action.C) callconv(.c) bool,
+        action: ?*const fn (*App, apprt.Target.C, apprt.Action.C) callconv(.c) bool = null,
 
         /// Read the clipboard value. The return value must be preserved
         /// by the host until the next call. If there is no valid clipboard
         /// value then this should return null.
-        read_clipboard: *const fn (SurfaceUD, c_int, *apprt.ClipboardRequest) callconv(.c) void,
+        read_clipboard: ?*const fn (SurfaceUD, c_int, *apprt.ClipboardRequest) callconv(.c) void = null,
 
         /// This may be called after a read clipboard call to request
         /// confirmation that the clipboard value is safe to read. The embedder
         /// must call complete_clipboard_request with the given request.
-        confirm_read_clipboard: *const fn (
+        confirm_read_clipboard: ?*const fn (
             SurfaceUD,
             [*:0]const u8,
             *apprt.ClipboardRequest,
             apprt.ClipboardRequestType,
-        ) callconv(.c) void,
+        ) callconv(.c) void = null,
 
         /// Write the clipboard value.
-        write_clipboard: *const fn (
+        write_clipboard: ?*const fn (
             SurfaceUD,
             c_int,
             [*]const CAPI.ClipboardContent,
             usize,
             bool,
-        ) callconv(.c) void,
+        ) callconv(.c) void = null,
 
         /// Close the current surface given by this function.
         close_surface: ?*const fn (SurfaceUD, bool) callconv(.c) void = null,
@@ -229,7 +229,7 @@ pub const App = struct {
     }
 
     pub fn wakeup(self: *const App) void {
-        self.opts.wakeup(self.opts.userdata);
+        if (self.opts.wakeup) |wakeup_cb| wakeup_cb(self.opts.userdata);
     }
 
     pub fn wait(self: *const App) !void {
@@ -277,7 +277,8 @@ pub const App = struct {
             action,
             value,
         });
-        return self.opts.action(
+        const action_fn = self.opts.action orelse return false;
+        return action_fn(
             self,
             target.cval(),
             @unionInit(apprt.Action, @tagName(action), value).cval(),
@@ -404,6 +405,12 @@ pub const EnvVar = extern struct {
     value: [*:0]const u8,
 };
 
+pub const HostCallbacks = extern struct {
+    userdata: ?*anyopaque = null,
+    input: ?*const fn (?*anyopaque, [*]const u8, usize) callconv(.c) void = null,
+    resize: ?*const fn (?*anyopaque, CAPI.SurfaceSize) callconv(.c) void = null,
+};
+
 pub const Surface = struct {
     app: *App,
     platform: Platform,
@@ -413,6 +420,7 @@ pub const Surface = struct {
     size: apprt.SurfaceSize,
     cursor_pos: apprt.CursorPos,
     inspector: ?*Inspector = null,
+    host_callbacks: HostCallbacks = .{},
 
     /// The current title of the surface. The embedded apprt saves this so
     /// that getTitle works without the implementer needing to save it.
@@ -662,7 +670,11 @@ pub const Surface = struct {
         errdefer alloc.destroy(state_ptr);
         state_ptr.* = state;
 
-        self.app.opts.read_clipboard(
+        const read_clipboard = self.app.opts.read_clipboard orelse {
+            alloc.destroy(state_ptr);
+            return;
+        };
+        read_clipboard(
             self.userdata,
             @intCast(@intFromEnum(clipboard_type)),
             state_ptr,
@@ -687,7 +699,11 @@ pub const Surface = struct {
             error.UnsafePaste,
             error.UnauthorizedPaste,
             => {
-                self.app.opts.confirm_read_clipboard(
+                const confirm_read_clipboard = self.app.opts.confirm_read_clipboard orelse {
+                    alloc.destroy(state);
+                    return;
+                };
+                confirm_read_clipboard(
                     self.userdata,
                     str.ptr,
                     state,
@@ -721,7 +737,8 @@ pub const Surface = struct {
             };
         }
 
-        self.app.opts.write_clipboard(
+        const write_clipboard = self.app.opts.write_clipboard orelse return;
+        write_clipboard(
             self.userdata,
             @intCast(@intFromEnum(clipboard_type)),
             array.ptr,
@@ -783,6 +800,7 @@ pub const Surface = struct {
             log.err("error in size callback err={}", .{err});
             return;
         };
+        self.hostResizeCallback();
     }
 
     pub fn colorSchemeCallback(self: *Surface, scheme: apprt.ColorScheme) void {
@@ -859,10 +877,39 @@ pub const Surface = struct {
     }
 
     pub fn textCallback(self: *Surface, text: []const u8) void {
+        if (comptime builtin.target.os.tag == .visionos) {
+            if (self.host_callbacks.input) |cb| {
+                cb(self.host_callbacks.userdata, text.ptr, text.len);
+                return;
+            }
+        }
+
         _ = self.core_surface.textCallback(text) catch |err| {
             log.err("error in key callback err={}", .{err});
             return;
         };
+    }
+
+    pub fn hostSetCallbacks(self: *Surface, callbacks: ?*const HostCallbacks) void {
+        self.host_callbacks = if (callbacks) |v| v.* else .{};
+    }
+
+    pub fn hostWritePty(self: *Surface, bytes: []const u8) bool {
+        self.core_surface.io.processOutput(bytes);
+        return true;
+    }
+
+    fn hostResizeCallback(self: *Surface) void {
+        const cb = self.host_callbacks.resize orelse return;
+        const grid_size = self.core_surface.size.grid();
+        cb(self.host_callbacks.userdata, .{
+            .columns = grid_size.columns,
+            .rows = grid_size.rows,
+            .width_px = self.core_surface.size.screen.width,
+            .height_px = self.core_surface.size.screen.height,
+            .cell_width_px = self.core_surface.size.cell.width,
+            .cell_height_px = self.core_surface.size.cell.height,
+        });
     }
 
     pub fn focusCallback(self: *Surface, focused: bool) void {
@@ -1758,6 +1805,21 @@ pub const CAPI = struct {
         len: usize,
     ) void {
         surface.textCallback(ptr[0..len]);
+    }
+
+    export fn ghostty_surface_host_set_callbacks(
+        surface: *Surface,
+        callbacks: ?*const HostCallbacks,
+    ) void {
+        surface.hostSetCallbacks(callbacks);
+    }
+
+    export fn ghostty_surface_host_write_pty(
+        surface: *Surface,
+        ptr: [*]const u8,
+        len: usize,
+    ) bool {
+        return surface.hostWritePty(ptr[0..len]);
     }
 
     /// Set the preedit text for the surface. This is used for IME
