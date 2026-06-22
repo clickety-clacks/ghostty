@@ -73,7 +73,10 @@ pub fn init(alloc: Allocator, opts: rendererpkg.Options) !Metal {
     errdefer queue.release();
 
     const default_storage_mode: mtl.MTLResourceOptions.StorageMode =
-        if (device.getProperty(bool, "hasUnifiedMemory")) .shared else .managed;
+        switch (comptime builtin.os.tag) {
+            .ios, .visionos => .shared,
+            else => if (device.getProperty(bool, "hasUnifiedMemory")) .shared else .managed,
+        };
 
     const ViewInfo = struct {
         view: objc.Object,
