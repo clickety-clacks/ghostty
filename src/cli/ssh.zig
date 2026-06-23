@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const ArenaAllocator = std.heap.ArenaAllocator;
 const cli_args = @import("args.zig");
@@ -9,6 +10,20 @@ const internal_os = @import("../os/main.zig");
 const ghostty_terminfo = @import("../terminfo/main.zig").ghostty;
 
 const log = std.log.scoped(.ssh);
+
+const supports_process_spawn = switch (builtin.os.tag) {
+    .ios, .visionos, .tvos, .watchos => false,
+    else => true,
+};
+
+const ProcessChild = if (supports_process_spawn) std.process.Child else struct {
+    const Term = enum {
+        Exited,
+        Signal,
+        Stopped,
+        Unknown,
+    };
+};
 
 const usage =
     \\Usage: ghostty +ssh [flags] [--] <ssh args...>
@@ -221,6 +236,11 @@ fn runInner(
     opts: *const Options,
     stderr: *std.Io.Writer,
 ) !u8 {
+    if (comptime !supports_process_spawn) {
+        try stderr.writeAll("Error: +ssh is not supported on this platform.\n");
+        return 1;
+    }
+
     var arena = ArenaAllocator.init(gpa);
     defer arena.deinit();
     const alloc = arena.allocator();
@@ -368,7 +388,7 @@ const Joined = struct {
     }
 };
 
-fn checkExit(term: std.process.Child.Term, label: []const u8) error{ChildFailed}!void {
+fn checkExit(term: ProcessChild.Term, label: []const u8) error{ChildFailed}!void {
     switch (term) {
         .Exited => |rc| if (rc != 0) {
             log.warn("{s} exited with non-zero status: {d}", .{ label, rc });
@@ -491,7 +511,7 @@ fn installRemoteTerminfo(
     });
     verbosePrint(opts, stderr, "exec: {f}", .{Joined{ .items = argv }});
 
-    var child: std.process.Child = .init(argv, alloc);
+    var child: ProcessChild = .init(argv, alloc);
     child.stdin_behavior = .Pipe;
     child.stdout_behavior = .Ignore;
     child.stderr_behavior = if (opts.verbose) .Inherit else .Ignore;
@@ -516,7 +536,7 @@ fn installRemoteTerminfo(
 
 /// Returns `128 + signum` for signal-killed children, matching shell convention.
 fn childExec(alloc: Allocator, argv: []const []const u8) !u8 {
-    var child: std.process.Child = .init(argv, alloc);
+    var child: ProcessChild = .init(argv, alloc);
     child.stdin_behavior = .Inherit;
     child.stdout_behavior = .Inherit;
     child.stderr_behavior = .Inherit;
